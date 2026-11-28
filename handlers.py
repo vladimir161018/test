@@ -19,6 +19,7 @@ from aiogram.types import (
 
 import ai
 import database as db
+import webapp
 from aiogram.enums import ChatAction
 
 router = Router()
@@ -28,15 +29,15 @@ BTN_TODAY = "📊 Статистика за сегодня"
 BTN_PROGRESS = "📈 Прогресс по упражнению"
 BTN_COACH = "🤖 Разбор тренировки"
 
-MAIN_MENU = ReplyKeyboardMarkup(
-    keyboard=[
-        [KeyboardButton(text=BTN_ADD)],
-        [KeyboardButton(text=BTN_TODAY), KeyboardButton(text=BTN_PROGRESS)],
-        [KeyboardButton(text=BTN_COACH)],
-    ],
-    resize_keyboard=True,
-    input_field_placeholder="Например: Жим лежа 80 10",
-)
+
+
+async def main_menu(user_id: int) -> ReplyKeyboardMarkup:
+    """Главное меню. Если задан WEBAPP_URL — сверху кнопка мини-приложения со свежими данными."""
+    if webapp.WEBAPP_URL:
+        buttons = [[BTN_TODAY, BTN_PROGRESS], [BTN_COACH]]
+    else:
+        buttons = [[BTN_ADD], [BTN_TODAY, BTN_PROGRESS], [BTN_COACH]]
+    return await webapp.main_menu(user_id, buttons)
 
 FORMAT_HINT = (
     "Отправьте подход в формате <b>Упражнение Вес Повторения</b>, например:\n"
@@ -134,7 +135,7 @@ async def cmd_start(message: Message) -> None:
         "Просто отправь подход сообщением — кнопку нажимать не обязательно.\n\n"
         + FORMAT_HINT
         + ("\n\n" + AI_HINT if ai.enabled() else ""),
-        reply_markup=MAIN_MENU,
+        reply_markup=await main_menu(message.from_user.id),
     )
 
 
@@ -147,7 +148,7 @@ async def cmd_help(message: Message) -> None:
         f"{BTN_PROGRESS} — рекорд и последние тренировки по упражнению\n"
         f"{BTN_COACH} — ИИ-тренер разберёт последнюю тренировку и подскажет веса\n\n"
         + AI_HINT,
-        reply_markup=MAIN_MENU,
+        reply_markup=await main_menu(message.from_user.id),
     )
 
 
@@ -155,7 +156,7 @@ async def cmd_help(message: Message) -> None:
 
 @router.message(F.text == BTN_ADD)
 async def btn_add(message: Message) -> None:
-    await message.answer("Введите подход 👇\n\n" + FORMAT_HINT, reply_markup=MAIN_MENU)
+    await message.answer("Введите подход 👇\n\n" + FORMAT_HINT, reply_markup=await main_menu(message.from_user.id))
 
 
 @router.message(F.text == BTN_TODAY)
@@ -164,7 +165,7 @@ async def btn_today(message: Message) -> None:
     logs = await db.get_logs_for_day(message.from_user.id, today)
     if not logs:
         await message.answer(
-            "Сегодня ещё нет записанных подходов.\n\n" + FORMAT_HINT, reply_markup=MAIN_MENU
+            "Сегодня ещё нет записанных подходов.\n\n" + FORMAT_HINT, reply_markup=await main_menu(message.from_user.id)
         )
         return
 
@@ -179,7 +180,7 @@ async def btn_today(message: Message) -> None:
         lines.append("")
     tonnage = sum(log.weight * log.reps for log in logs)
     lines.append(f"Общий тоннаж: <b>{fmt_number(tonnage)} кг</b>")
-    await message.answer("\n".join(lines), reply_markup=MAIN_MENU)
+    await message.answer("\n".join(lines), reply_markup=await main_menu(message.from_user.id))
 
 
 @router.message(F.text == BTN_PROGRESS)
@@ -188,7 +189,7 @@ async def btn_progress(message: Message) -> None:
     if not exercises:
         await message.answer(
             "Пока нет ни одной записи. Начните с первого подхода!\n\n" + FORMAT_HINT,
-            reply_markup=MAIN_MENU,
+            reply_markup=await main_menu(message.from_user.id),
         )
         return
     # В callback_data кладём id записи: название на кириллице может не влезть в 64 байта.
@@ -218,7 +219,7 @@ async def btn_coach(message: Message) -> None:
     except ai.AIError as e:
         await message.answer(f"⚠️ {h(str(e))}")
         return
-    await message.answer(f"🤖 <b>Разбор тренировки {fmt_date(day)}</b>\n\n{h(text)[:3800]}", reply_markup=MAIN_MENU)
+    await message.answer(f"🤖 <b>Разбор тренировки {fmt_date(day)}</b>\n\n{h(text)[:3800]}", reply_markup=await main_menu(message.from_user.id))
 
 
 # ---------- Inline-кнопки ----------
@@ -330,7 +331,7 @@ async def quick_log(message: Message) -> None:
         except ai.AIError as e:
             await message.answer(f"⚠️ {h(str(e))}")
             return
-        await message.answer(f"🤖 {h(answer)[:3800]}", reply_markup=MAIN_MENU)
+        await message.answer(f"🤖 {h(answer)[:3800]}", reply_markup=await main_menu(message.from_user.id))
         return
 
     # 2. Строгий формат «Название Вес Повторения» — без ИИ, мгновенно
@@ -342,24 +343,36 @@ async def quick_log(message: Message) -> None:
 
     # 3. Свободный текст — разбирает ИИ
     if not ai.enabled():
-        await message.answer(f"🤔 {parse_error}\n\n{FORMAT_HINT}", reply_markup=MAIN_MENU)
+        await message.answer(f"🤔 {parse_error}\n\n{FORMAT_HINT}", reply_markup=await main_menu(message.from_user.id))
         return
     await message.bot.send_chat_action(message.chat.id, ChatAction.TYPING)
     known = [name for name, _ in await db.get_recent_exercises(message.from_user.id, limit=40)]
     try:
         sets = await ai.parse_sets(text, known)
     except ai.AIError as e:
-        await message.answer(f"⚠️ {h(str(e))}\n\n{FORMAT_HINT}", reply_markup=MAIN_MENU)
+        await message.answer(f"⚠️ {h(str(e))}\n\n{FORMAT_HINT}", reply_markup=await main_menu(message.from_user.id))
         return
     if not sets:
         await message.answer(
             "🤔 Не нашёл в сообщении подходов.\n\n" + FORMAT_HINT + "\n\n" + AI_HINT,
-            reply_markup=MAIN_MENU,
+            reply_markup=await main_menu(message.from_user.id),
         )
         return
     await save_and_confirm(message, sets)
 
 
+@router.message(F.web_app_data)
+async def from_web_app(message: Message) -> None:
+    sets = webapp.parse_web_app_data(message.web_app_data.data)
+    if not sets:
+        await message.answer("Не удалось прочитать данные из приложения. Попробуйте ещё раз.",
+                             reply_markup=await main_menu(message.from_user.id))
+        return
+    await save_and_confirm(message, sets)
+    # Обновляем кнопку «📱 Дневник», чтобы в приложении сразу были свежие данные
+    await message.answer("📱 Дневник обновлён", reply_markup=await main_menu(message.from_user.id))
+
+
 @router.message()
 async def fallback(message: Message) -> None:
-    await message.answer("Я понимаю только текст. 🙂\n\n" + FORMAT_HINT, reply_markup=MAIN_MENU)
+    await message.answer("Я понимаю только текст. 🙂\n\n" + FORMAT_HINT, reply_markup=await main_menu(message.from_user.id))
