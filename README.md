@@ -26,7 +26,7 @@ Telegram-бот для быстрой записи подходов прямо �
    | `TIMEZONE` | часовой пояс для «сегодня» | `Europe/Moscow` |
    | `DB_PATH` | путь к файлу базы | `workouts.db` |
    | `OPENROUTER_API_KEY` | ключ [OpenRouter](https://openrouter.ai/keys) для ИИ-функций | — (без него ИИ выключен) |
-   | `OPENROUTER_MODEL` | модель с [openrouter.ai/models](https://openrouter.ai/models) | `anthropic/claude-haiku-4.5` |
+   | `OPENROUTER_MODEL` | модели с [openrouter.ai/models](https://openrouter.ai/models) через запятую | бесплатные nemotron / gemma |
 
 4. Запустите:
 

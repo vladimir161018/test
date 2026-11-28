@@ -11,6 +11,7 @@ load_dotenv()
 
 from aiogram import Bot, Dispatcher  # noqa: E402
 from aiogram.client.default import DefaultBotProperties  # noqa: E402
+from aiogram.client.session.aiohttp import AiohttpSession  # noqa: E402
 from aiogram.enums import ParseMode  # noqa: E402
 from aiogram.types import BotCommand  # noqa: E402
 
@@ -25,7 +26,10 @@ async def main() -> None:
 
     await database.init_db()
 
-    bot = Bot(token=token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+    # Если задан HTTPS_PROXY (корпоративная сеть, облачный контейнер) — ходим в Telegram через него
+    proxy = os.getenv("HTTPS_PROXY") or os.getenv("https_proxy")
+    session = AiohttpSession(proxy=proxy) if proxy else None
+    bot = Bot(token=token, session=session, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     dp = Dispatcher()
     dp.include_router(router)
 

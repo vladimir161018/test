@@ -10,7 +10,9 @@ import aiohttp
 
 API_URL = "https://openrouter.ai/api/v1/chat/completions"
 API_KEY = os.getenv("OPENROUTER_API_KEY", "").strip()
-MODEL = os.getenv("OPENROUTER_MODEL", "anthropic/claude-haiku-4.5").strip()
+# Можно указать несколько моделей через запятую: если первая перегружена, OpenRouter возьмёт следующую.
+DEFAULT_MODELS = "nvidia/nemotron-3.5-super-vl:free,google/gemma-4-31b-it:free,google/gemma-4-26b-a4b-it:free"
+MODELS = [m.strip() for m in os.getenv("OPENROUTER_MODEL", DEFAULT_MODELS).split(",") if m.strip()]
 TIMEOUT = aiohttp.ClientTimeout(total=45)
 
 log = logging.getLogger(__name__)
@@ -28,18 +30,21 @@ async def _chat(messages: list[dict], max_tokens: int = 700, temperature: float 
     if not API_KEY:
         raise AIError("ИИ не подключён: добавьте OPENROUTER_API_KEY в файл .env.")
     payload = {
-        "model": MODEL,
+        "model": MODELS[0],
+        "reasoning": {"enabled": False},  # без «размышлений»: быстрее и не съедает лимит токенов
         "messages": messages,
         "max_tokens": max_tokens,
         "temperature": temperature,
     }
+    if len(MODELS) > 1:
+        payload["models"] = MODELS[:3]  # OpenRouter принимает не больше 3 запасных моделей
     headers = {
         "Authorization": f"Bearer {API_KEY}",
         "Content-Type": "application/json",
         "X-Title": "Workout Tracker Bot",
     }
     try:
-        async with aiohttp.ClientSession(timeout=TIMEOUT) as session:
+        async with aiohttp.ClientSession(timeout=TIMEOUT, trust_env=True) as session:
             async with session.post(API_URL, json=payload, headers=headers) as resp:
                 data = await resp.json(content_type=None)
                 if resp.status != 200:
@@ -58,7 +63,10 @@ async def _chat(messages: list[dict], max_tokens: int = 700, temperature: float 
     except TimeoutError as e:
         raise AIError("ИИ отвечает слишком долго, попробуйте ещё раз.") from e
     try:
-        return data["choices"][0]["message"]["content"].strip()
+        content = data["choices"][0]["message"]["content"]
+        if not content:
+            raise TypeError("empty")
+        return content.strip()
     except (KeyError, IndexError, TypeError, AttributeError) as e:
         raise AIError("ИИ вернул пустой ответ, попробуйте ещё раз.") from e
 
