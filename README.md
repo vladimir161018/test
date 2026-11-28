@@ -3,6 +3,12 @@
 Telegram-бот для быстрой записи подходов прямо в зале и просмотра прогресса.
 Стек: Python 3.11+, aiogram 3, SQLite (aiosqlite), python-dotenv.
 
+<p>
+  <img src="screenshots/demo-chat.png" width="260" alt="Переписка с ботом">
+  <img src="screenshots/demo-app-log.png" width="260" alt="Мини-приложение: запись подхода">
+  <img src="screenshots/demo-app-progress.png" width="260" alt="Мини-приложение: прогресс">
+</p>
+
 ## Установка
 
 1. Получите токен у [@BotFather](https://t.me/BotFather) командой `/newbot`.
