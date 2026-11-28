@@ -1,0 +1,382 @@
+<title>Workout Tracker Bot</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap">
+<style>
+/* Layout: one phone-shaped chat column (header, scrolling messages, input, reply keyboard); the mini app slides up as a sheet. */
+:root {
+  --page: #dfe5ec;
+  --chat: #c9d6e2;
+  --bar: #ffffff;
+  --ink: #0f1419;
+  --muted: #6d7883;
+  --in: #ffffff;
+  --out: #e1f4cf;
+  --out-ink: #0f1419;
+  --accent: #2f86d6;
+  --accent-ink: #ffffff;
+  --key: #f1f4f7;
+  --inline: rgba(15, 20, 25, .28);
+  --inline-ink: #ffffff;
+  --plate: #d6403a;
+  --f-body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --f-num: "JetBrains Mono", ui-monospace, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --page: #0b1016; --chat: #0e1621; --bar: #17212b; --ink: #e9eef3; --muted: #7d8b99;
+  --in: #182533; --out: #2b5278; --out-ink: #ffffff; --accent: #5aa7ef; --accent-ink: #0b1016;
+  --key: #232f3c; --inline: rgba(43, 82, 120, .6); --inline-ink: #ffffff; --plate: #e9605a; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --page: #0b1016; --chat: #0e1621; --bar: #17212b; --ink: #e9eef3; --muted: #7d8b99;
+  --in: #182533; --out: #2b5278; --out-ink: #ffffff; --accent: #5aa7ef; --accent-ink: #0b1016;
+  --key: #232f3c; --inline: rgba(43, 82, 120, .6); --inline-ink: #ffffff; --plate: #e9605a; color-scheme: dark }
+
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+html, body { height: 100% }
+body { background: var(--page); color: var(--ink); font: 15px/1.4 var(--f-body);
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 16px;
+  display: flex; flex-direction: column; align-items: center; gap: 10px }
+.note { max-width: 460px; width: 100%; font-size: .82rem; color: var(--muted); text-align: center; margin: 0 }
+.phone { position: relative; width: 100%; max-width: 460px; flex: 1; min-height: 560px; max-height: 900px; display: flex; flex-direction: column;
+  border-radius: 18px; overflow: hidden; background: var(--chat); box-shadow: 0 10px 40px rgba(0,0,0,.18) }
+.top { background: var(--bar); display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--key) }
+.av { width: 40px; height: 40px; border-radius: 50%; background: var(--plate); display: grid; place-items: center; color: #fff; font: 700 1rem var(--f-body); letter-spacing: -.02em; flex: none }
+.top b { display: block; font-weight: 600 }
+.top span { font-size: .8rem; color: var(--muted) }
+.top .reset { margin-left: auto; background: none; border: 1px solid var(--key); color: var(--muted); border-radius: 8px; padding: 6px 10px; font: 500 .8rem var(--f-body); cursor: pointer }
+
+.msgs { flex: 1; overflow-y: auto; padding: 12px 10px; display: flex; flex-direction: column; gap: 4px }
+.row { display: flex; flex-direction: column; align-items: flex-start; max-width: 86% }
+.row.me { align-self: flex-end; align-items: flex-end }
+.b { background: var(--in); padding: 7px 10px 6px; border-radius: 14px 14px 14px 4px; white-space: pre-wrap; overflow-wrap: anywhere; box-shadow: 0 1px 1px rgba(0,0,0,.08) }
+.me .b { background: var(--out); color: var(--out-ink); border-radius: 14px 14px 4px 14px }
+.b b { font-weight: 600 }
+.b code { font-family: var(--f-num); font-size: .88em; color: var(--accent) }
+.b s { opacity: .65 }
+.tm { float: right; margin: 6px 0 -3px 10px; font-size: .68rem; color: var(--muted) }
+.me .tm { color: inherit; opacity: .6 }
+.ik { display: grid; gap: 4px; margin-top: 4px; width: 100% }
+.ik button { background: var(--inline); color: var(--inline-ink); border: 0; border-radius: 8px; padding: 8px 10px; font: 500 .88rem var(--f-body); cursor: pointer; text-align: center }
+.ik button:hover { filter: brightness(1.1) }
+.ik button:disabled { opacity: .45; cursor: default }
+.typing { font-size: .85rem; color: var(--muted); padding: 4px 10px }
+.sys { align-self: center; font-size: .75rem; color: var(--muted); background: var(--in); padding: 3px 10px; border-radius: 999px; opacity: .85 }
+
+.inp { background: var(--bar); display: flex; gap: 8px; padding: 8px 10px; border-top: 1px solid var(--key) }
+.inp input { flex: 1; min-width: 0; font: inherit; color: var(--ink); background: transparent; border: 0; padding: 8px 4px }
+.inp input:focus { outline: none }
+.inp button { background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 50%; width: 38px; height: 38px; font-size: 1.1rem; cursor: pointer; flex: none }
+.kbd { background: var(--bar); padding: 6px; display: grid; gap: 6px; padding-bottom: calc(6px + env(safe-area-inset-bottom, 0px)) }
+.kr { display: flex; gap: 6px }
+.kr button { flex: 1; min-width: 0; background: var(--key); color: var(--ink); border: 0; border-radius: 8px; padding: 10px 6px; font: 500 .86rem var(--f-body); cursor: pointer }
+.kr button.wa { background: var(--accent); color: var(--accent-ink) }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+
+/* Mini app sheet */
+.sheet { position: absolute; inset: auto 0 0 0; background: var(--bar); border-radius: 16px 16px 0 0; box-shadow: 0 -8px 30px rgba(0,0,0,.25); padding: 14px 16px 16px; display: grid; gap: 12px; z-index: 5 }
+@media (prefers-reduced-motion: no-preference) { .sheet { animation: up .2s ease-out } @keyframes up { from { transform: translateY(30px); opacity: 0 } } }
+.sheet-head { display: flex; justify-content: space-between; align-items: center }
+.sheet-head b { font-weight: 700 }
+.x { background: none; border: 0; color: var(--muted); font-size: 1.1rem; cursor: pointer; padding: 4px 8px }
+.lbl { font-size: .7rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin-bottom: 6px }
+.chips { display: flex; gap: 6px; flex-wrap: wrap }
+.chip { background: var(--key); color: var(--ink); border: 1px solid transparent; border-radius: 999px; padding: 6px 11px; font: 500 .85rem var(--f-body); cursor: pointer }
+.chip[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink) }
+#wa-ex { width: 100%; font: inherit; color: var(--ink); background: var(--key); border: 0; border-radius: 10px; padding: 10px 12px; margin-top: 8px }
+.step { display: grid; grid-template-columns: 48px 44px 1fr 44px 48px; gap: 6px; align-items: center }
+.step.r { grid-template-columns: 48px 1fr 48px }
+.step button { height: 42px; border: 0; border-radius: 10px; background: var(--key); color: var(--ink); font: 600 .9rem var(--f-num); cursor: pointer }
+.step .v { text-align: center; font: 500 1.5rem var(--f-num); font-variant-numeric: tabular-nums }
+.step .v small { font-size: .8rem; color: var(--muted) }
+.send { border: 0; border-radius: 10px; padding: 13px; background: var(--accent); color: var(--accent-ink); font: 700 .95rem var(--f-body); cursor: pointer }
+.wa-hint { font-size: .8rem; color: var(--muted); margin: 0 }
+</style>
+
+<p class="note">Демо бота в браузере: логика как в коде бота, ИИ-ответы даёт Claude. Для примера уже записаны 3 прошлые тренировки. Ничего не сохраняется.</p>
+<div class="phone">
+  <div class="top">
+    <div class="av" aria-hidden="true">WT</div>
+    <div><b>Workout Tracker</b><span id="status">бот</span></div>
+    <button class="reset" id="reset" type="button">Начать заново</button>
+  </div>
+  <div class="msgs" id="msgs" aria-live="polite"></div>
+  <form class="inp" id="form" autocomplete="off">
+    <input id="text" placeholder="Например: Жим лежа 80 10" aria-label="Сообщение боту">
+    <button type="submit" aria-label="Отправить">➤</button>
+  </form>
+  <div class="kbd" id="kbd"></div>
+
+  <div class="sheet" id="sheet" hidden>
+    <div class="sheet-head"><b>📱 Дневник</b><button class="x" id="sheet-close" type="button" aria-label="Закрыть">✕</button></div>
+    <div>
+      <div class="lbl">Упражнение</div>
+      <div class="chips" id="wa-chips"></div>
+      <input id="wa-ex" placeholder="Или введите название" aria-label="Название упражнения">
+    </div>
+    <div>
+      <div class="lbl">Вес, кг</div>
+      <div class="step">
+        <button type="button" data-w="-5">−5</button><button type="button" data-w="-2.5">−2,5</button>
+        <div class="v"><span id="wa-w">0</span> <small>кг</small></div>
+        <button type="button" data-w="2.5">+2,5</button><button type="button" data-w="5">+5</button>
+      </div>
+    </div>
+    <div>
+      <div class="lbl">Повторения</div>
+      <div class="step r">
+        <button type="button" data-r="-1">−1</button><div class="v"><span id="wa-r">10</span></div><button type="button" data-r="1">+1</button>
+      </div>
+    </div>
+    <p class="wa-hint" id="wa-hint"></p>
+    <button class="send" id="wa-send" type="button">Записать подход</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const BTN_TODAY = "📊 Статистика за сегодня", BTN_PROGRESS = "📈 Прогресс по упражнению", BTN_COACH = "🤖 Разбор тренировки", BTN_APP = "📱 Дневник";
+  const FORMAT_HINT = "Отправьте подход в формате **Упражнение Вес Повторения**, например:\n• `Жим лежа 80 10`\n• `Присед 102,5 8`\n• `Подтягивания 0 12` — для упражнений со своим весом укажите 0";
+  const AI_HINT = "🤖 С ИИ можно писать как удобно: `сделал жим 3 по 10 на 80`.\nА вопрос, который заканчивается на «?», уйдёт тренеру: `чем заменить присед?`";
+  const SET_RE = /^(.+?)\s+(\d+(?:[.,]\d+)?)\s*(?:кг|kg)?\s*(?:[xхX×*]\s*|\s+)(\d+)\s*(?:повт\.?|повторений|раз|reps)?\s*$/i;
+  const QUESTION = ["как ", "что ", "чем ", "почему", "зачем", "сколько", "какой", "какая", "какие", "можно ли", "стоит ли", "нужно ли", "когда ", "где "];
+
+  let logs = [], nextId = 1, sample = null;
+
+  // ---------- helpers ----------
+  const pad = n => String(n).padStart(2, "0");
+  const dayKey = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const today = () => dayKey(new Date());
+  const fmtDate = k => k.split("-").reverse().join(".");
+  const fmtW = w => String(+(+w).toFixed(2)).replace(".", ",");
+  const fmtNum = n => Math.round(n).toLocaleString("ru-RU");
+  const norm = s => { s = s.trim().split(/\s+/).join(" ").toLowerCase(); return s.charAt(0).toUpperCase() + s.slice(1); };
+  const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  // Mini-markup for bot messages: **bold**, `code`, ~~strike~~ — applied after escaping, so user text stays inert.
+  const md = s => esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`(.+?)`/g, "<code>$1</code>").replace(/~~(.+?)~~/g, "<s>$1</s>");
+  const nowTime = () => { const d = new Date(); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+  const recentExercises = (limit = 10) => { const seen = []; [...logs].sort((a, b) => b.id - a.id).forEach(l => { if (!seen.includes(l.exercise)) seen.push(l.exercise); }); return seen.slice(0, limit); };
+  const countToday = ex => logs.filter(l => l.day === today() && l.exercise === ex).length;
+  const addLog = (exercise, weight, reps, day = today()) => { const l = { id: nextId++, exercise, weight, reps, day }; logs.push(l); return l; };
+
+  function seed() {
+    logs = []; nextId = 1;
+    const ago = n => { const d = new Date(); d.setDate(d.getDate() - n); return dayKey(d); };
+    [[10, 70, "Присед", 90], [7, 75, "Тяга штанги", 60], [3, 77.5, "Присед", 95]].forEach(([n, bench, ex2, w2]) => {
+      [10, 10, 9].forEach(r => addLog("Жим лежа", bench, r, ago(n)));
+      [8, 8].forEach(r => addLog(ex2, w2, r, ago(n)));
+      [10, 9].forEach(r => addLog("Подтягивания", 0, r, ago(n)));
+    });
+  }
+
+  function historyText(days = 30) {
+    const from = new Date(); from.setDate(from.getDate() - days); const fk = dayKey(from);
+    const groups = new Map();
+    logs.filter(l => l.day >= fk).sort((a, b) => a.id - b.id).forEach(l => {
+      const k = l.day + "|" + l.exercise; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(`${fmtW(l.weight)}×${l.reps}`);
+    });
+    return [...groups].sort((a, b) => a[0].localeCompare(b[0])).map(([k, s]) => { const [d, e] = k.split("|"); return `${d}: ${e} — ${s.join(", ")}`; }).join("\n");
+  }
+
+  // ---------- chat rendering ----------
+  function bubble(text, { me = false, inline = [] } = {}) {
+    const row = document.createElement("div"); row.className = "row" + (me ? " me" : "");
+    const b = document.createElement("div"); b.className = "b";
+    b.innerHTML = me ? esc(text) : md(text);
+    const tm = document.createElement("span"); tm.className = "tm"; tm.textContent = nowTime() + (me ? " ✓✓" : ""); b.append(tm);
+    row.append(b);
+    if (inline.length) {
+      const ik = document.createElement("div"); ik.className = "ik";
+      inline.forEach(([label, fn]) => {
+        const btn = document.createElement("button"); btn.type = "button"; btn.textContent = label;
+        btn.addEventListener("click", () => fn(btn, b, ik)); ik.append(btn);
+      });
+      row.append(ik);
+    }
+    $("msgs").append(row); $("msgs").scrollTop = $("msgs").scrollHeight;
+    return b;
+  }
+  const bot = (text, inline) => bubble(text, { inline });
+  function typing(on) {
+    $("status").textContent = on ? "печатает…" : "бот";
+    let t = $("typing");
+    if (on && !t) { t = document.createElement("div"); t.id = "typing"; t.className = "typing"; t.textContent = "Workout Tracker печатает…"; $("msgs").append(t); $("msgs").scrollTop = $("msgs").scrollHeight; }
+    if (!on && t) t.remove();
+  }
+
+  function renderKeyboard() {
+    const rows = [[BTN_APP], [BTN_TODAY, BTN_PROGRESS], [BTN_COACH]];
+    $("kbd").replaceChildren(...rows.map(r => {
+      const d = document.createElement("div"); d.className = "kr";
+      r.forEach(t => { const b = document.createElement("button"); b.type = "button"; b.textContent = t; if (t === BTN_APP) b.className = "wa";
+        b.addEventListener("click", () => t === BTN_APP ? openSheet() : userSays(t)); d.append(b); });
+      return d;
+    }));
+  }
+
+  // ---------- bot logic (ported from handlers.py) ----------
+  class ParseError extends Error {}
+  function parseSet(text) {
+    const t = text.trim(), m = t.match(SET_RE);
+    if (!m) {
+      if (/^.*\p{L}.*\s\d+(?:[.,]\d+)?\s*(?:кг|kg)?$/iu.test(t)) throw new ParseError("Похоже, вы не указали количество повторений.");
+      if (/^\p{L}[\p{L}\d\s-]*$/u.test(t)) throw new ParseError("Не хватает веса и количества повторений.");
+      throw new ParseError("Не получилось разобрать запись.");
+    }
+    const name = norm(m[1]);
+    if (!/\p{L}/u.test(name)) throw new ParseError("В названии упражнения должна быть хотя бы одна буква.");
+    if (name.length > 60) throw new ParseError("Слишком длинное название (максимум 60 символов).");
+    const weight = parseFloat(m[2].replace(",", ".")), reps = parseInt(m[3], 10);
+    if (weight > 1000) throw new ParseError("Вес выглядит подозрительно большим (больше 1000 кг).");
+    if (reps < 1 || reps > 1000) throw new ParseError("Количество повторений должно быть от 1 до 1000.");
+    return [name, weight, reps];
+  }
+  const isQuestion = t => { t = t.trim().toLowerCase(); return t.endsWith("?") || QUESTION.some(q => t.startsWith(q)); };
+
+  function saveAndConfirm(sets) {
+    const added = sets.map(([e, w, r]) => addLog(norm(e), w, r));
+    if (added.length === 1) {
+      const l = added[0];
+      bot(`✅ Записано: ${l.exercise} — ${fmtW(l.weight)} кг × ${l.reps} повт. (Подход №${countToday(l.exercise)} за сегодня)`,
+        [["❌ Отменить последнюю запись", (btn, b, ik) => {
+          if (!logs.includes(l)) { ik.remove(); return; }
+          logs = logs.filter(x => x !== l); b.innerHTML = md(`🗑 Отменено: ~~${l.exercise} — ${fmtW(l.weight)} кг × ${l.reps} повт.~~`); ik.remove();
+        }]]);
+    } else {
+      bot(`✅ Записано подходов: ${added.length}\n` + added.map(l => `• ${l.exercise} — ${fmtW(l.weight)} кг × ${l.reps}`).join("\n"),
+        [["❌ Отменить эти записи", (btn, b, ik) => {
+          const n = added.filter(l => logs.includes(l)).length; logs = logs.filter(x => !added.includes(x));
+          b.innerHTML = md(`🗑 Отменено подходов: ${n}`); ik.remove();
+        }]]);
+    }
+  }
+
+  function statsToday() {
+    const items = logs.filter(l => l.day === today()).sort((a, b) => a.id - b.id);
+    if (!items.length) return bot("Сегодня ещё нет записанных подходов.\n\n" + FORMAT_HINT);
+    const g = new Map(); items.forEach(l => { if (!g.has(l.exercise)) g.set(l.exercise, []); g.get(l.exercise).push(l); });
+    const lines = [`📅 Тренировка за ${fmtDate(today())}:`, ""];
+    g.forEach((sets, ex) => { lines.push(`🏋️ **${ex}**:`); sets.forEach(s => lines.push(`• ${fmtW(s.weight)} кг × ${s.reps}`)); lines.push(""); });
+    lines.push(`Общий тоннаж: **${fmtNum(items.reduce((a, l) => a + l.weight * l.reps, 0))} кг**`);
+    bot(lines.join("\n"));
+  }
+
+  function progressMenu() {
+    const ex = recentExercises(10);
+    if (!ex.length) return bot("Пока нет ни одной записи. Начните с первого подхода!\n\n" + FORMAT_HINT);
+    bot("Выберите упражнение:", ex.map(name => [name, () => progressFor(name)]));
+  }
+  function progressFor(name) {
+    const sets = logs.filter(l => l.exercise === name);
+    const best = sets.reduce((b, l) => (!b || l.weight > b.weight || (l.weight === b.weight && l.reps > b.reps)) ? l : b, null);
+    const days = [...new Set(sets.map(l => l.day))].sort().reverse().slice(0, 5);
+    const lines = [`📈 **${name}**`, "", `🏆 Лучший результат: **${fmtW(best.weight)} кг × ${best.reps}** (${fmtDate(best.day)})`, "", "Последние тренировки:"];
+    days.forEach(d => lines.push(`• ${fmtDate(d)}: ` + sets.filter(l => l.day === d).sort((a, b) => a.id - b.id).map(l => `${fmtW(l.weight)}×${l.reps}`).join(", ")));
+    bot(lines.join("\n"));
+  }
+
+  const COACH = "Ты — опытный тренер по силовым тренировкам, говоришь по-русски, дружелюбно и по делу. У тебя есть история тренировок пользователя (вес в кг × повторения, 0 кг = свой вес). Не используй Markdown, звёздочки и решётки — только обычный текст, эмодзи можно в меру. Не выдумывай данные, которых нет в истории. Не давай медицинских диагнозов; при боли советуй обратиться к врачу.";
+  async function ask(prompt, header) {
+    if (!sample) return bot("⚠️ ИИ в этом окне недоступен. Строгий формат вроде `Жим лежа 80 10` и кнопки работают и без него.");
+    typing(true);
+    let b = null;
+    try {
+      const res = await sample(prompt, { cache: false, onText: ({ text }) => { typing(false); if (!b) b = bot(header); b.innerHTML = md(header + text); } });
+      if (!b) b = bot(header); b.innerHTML = md(header + res.text);
+    } catch (e) {
+      typing(false);
+      bot(e?.code === "rate_limited" ? "⚠️ Слишком много запросов к ИИ — попробуйте через минуту." : e?.code === "not_granted" ? "⚠️ ИИ не разрешён для этой страницы." : "⚠️ ИИ сейчас недоступен, попробуйте позже.");
+    } finally { typing(false); }
+  }
+
+  async function coachReview() {
+    const last = [...logs].sort((a, b) => b.id - a.id)[0];
+    if (!last) return bot("Сначала запишите хотя бы одну тренировку — потом будет что разобрать. 💪");
+    await ask(`${COACH}\n\nРазбери последнюю тренировку пользователя с учётом истории. Ответ — до 900 символов, структура:\n1) Итог одной фразой.\n2) Прогресс: где выросли веса/повторения, где застой.\n3) Совет на следующую тренировку: конкретные веса и повторения по 1–3 упражнениям (если все подходы на верхней границе повторений — +2,5 кг).\n4) Чего не хватает в последние 2 недели, если это видно.\n\nПоследняя тренировка: ${last.day}\n\nИстория:\n${historyText()}`,
+      `🤖 **Разбор тренировки ${fmtDate(last.day)}**\n\n`);
+  }
+
+  async function freeText(text, parseError) {
+    if (!sample) return bot(`🤔 ${parseError}\n\n${FORMAT_HINT}`);
+    typing(true);
+    try {
+      const known = recentExercises(40).join(", ") || "пока нет";
+      const res = await sample.json(`Ты разбираешь сообщения из дневника силовых тренировок. Извлеки все подходы. Верни ТОЛЬКО JSON: {"sets": [{"exercise": "Жим лежа", "weight": 80, "reps": 10}]}
+Правила: каждый подход — отдельный элемент («3 по 10 на 80» = три подхода); weight — кг числом, свой вес = 0, фунты переведи в кг; reps — целое; exercise — коротко по-русски с заглавной буквы, если похоже на известное — используй точно такое же написание. Кардио пропусти. Если подходов нет — {"sets": []}.
+Известные упражнения: ${known}
+
+Сообщение: ${text}`, { modelTier: "quick" });
+      typing(false);
+      const sets = (Array.isArray(res?.sets) ? res.sets : []).slice(0, 15).map(s => [String(s.exercise ?? "").trim(), Number(s.weight), parseInt(s.reps, 10)])
+        .filter(([e, w, r]) => e && e.length <= 60 && isFinite(w) && w >= 0 && w <= 1000 && r >= 1 && r <= 1000);
+      if (!sets.length) return bot("🤔 Не нашёл в сообщении подходов.\n\n" + FORMAT_HINT + "\n\n" + AI_HINT);
+      saveAndConfirm(sets);
+    } catch (e) {
+      typing(false);
+      bot((e?.code === "rate_limited" ? "⚠️ Слишком много запросов к ИИ — попробуйте через минуту." : "⚠️ ИИ не смог разобрать сообщение.") + "\n\n" + FORMAT_HINT);
+    }
+  }
+
+  async function handle(text) {
+    if (text === "/start") return bot("Привет! 💪 Я помогу записывать тренировки прямо в зале.\n\nПросто отправь подход сообщением — кнопку нажимать не обязательно.\n\n" + FORMAT_HINT + "\n\n" + AI_HINT);
+    if (text === "/help") return bot(FORMAT_HINT + `\n\nКнопки меню:\n${BTN_TODAY} — все подходы за сегодня и тоннаж\n${BTN_PROGRESS} — рекорд и последние тренировки\n${BTN_COACH} — ИИ-тренер разберёт тренировку\n\n` + AI_HINT);
+    if (text.startsWith("/")) return bot("Неизвестная команда. Попробуйте /help.");
+    if (text === BTN_TODAY) return statsToday();
+    if (text === BTN_PROGRESS) return progressMenu();
+    if (text === BTN_COACH) return coachReview();
+    if (isQuestion(text) && !SET_RE.test(text.trim()))
+      return ask(`${COACH}\nОтвечай кратко: до 800 символов. Если вопрос не про тренировки, питание или восстановление — вежливо скажи, что помогаешь только с этим.\n\nИстория тренировок:\n${historyText() || "пока пусто"}\n\nВопрос: ${text}`, "🤖 ");
+    try { saveAndConfirm([parseSet(text)]); }
+    catch (e) { if (e instanceof ParseError) await freeText(text, e.message); else throw e; }
+  }
+
+  let busy = false;
+  async function userSays(text) {
+    text = text.trim(); if (!text || busy) return;
+    bubble(text, { me: true }); busy = true;
+    await new Promise(r => setTimeout(r, 250));
+    try { await handle(text); } finally { busy = false; }
+  }
+  $("form").addEventListener("submit", e => { e.preventDefault(); const t = $("text").value; $("text").value = ""; userSays(t); });
+
+  // ---------- mini app sheet ----------
+  let waW = 0, waR = 10;
+  const setW = v => { waW = Math.max(0, Math.min(1000, Math.round(v * 100) / 100)); $("wa-w").textContent = fmtW(waW); };
+  const setR = v => { waR = Math.max(1, Math.min(1000, Math.round(v))); $("wa-r").textContent = waR; };
+  document.querySelectorAll("[data-w]").forEach(b => b.addEventListener("click", () => setW(waW + +b.dataset.w)));
+  document.querySelectorAll("[data-r]").forEach(b => b.addEventListener("click", () => setR(waR + +b.dataset.r)));
+  function pick(name) {
+    $("wa-ex").value = name;
+    const last = [...logs].sort((a, b) => b.id - a.id).find(l => l.exercise === norm(name));
+    if (last) { setW(last.weight); setR(last.reps); $("wa-hint").textContent = `В прошлый раз: ${fmtW(last.weight)} кг × ${last.reps}`; } else $("wa-hint").textContent = "";
+    renderChips();
+  }
+  function renderChips() {
+    const cur = norm($("wa-ex").value);
+    $("wa-chips").replaceChildren(...recentExercises(6).map(n => { const c = document.createElement("button"); c.type = "button"; c.className = "chip"; c.textContent = n; c.setAttribute("aria-pressed", String(n === cur)); c.addEventListener("click", () => pick(n)); return c; }));
+  }
+  function openSheet() { $("sheet").hidden = false; const first = recentExercises(1)[0]; if (first && !$("wa-ex").value) pick(first); else renderChips(); }
+  $("sheet-close").addEventListener("click", () => { $("sheet").hidden = true; });
+  $("wa-ex").addEventListener("change", () => pick($("wa-ex").value));
+  $("wa-send").addEventListener("click", () => {
+    const name = norm($("wa-ex").value);
+    if (!name || !/\p{L}/u.test(name)) { $("wa-hint").textContent = "Введите название упражнения."; return; }
+    $("sheet").hidden = true;
+    const row = document.createElement("div"); row.className = "sys"; row.textContent = `Данные из «📱 Дневник»: ${name} — ${fmtW(waW)} кг × ${waR}`; $("msgs").append(row);
+    saveAndConfirm([[name, waW, waR]]);
+  });
+
+  // ---------- start ----------
+  function start() {
+    $("msgs").replaceChildren(); seed(); renderKeyboard();
+    bubble("/start", { me: true });
+    handle("/start");
+    const sys = document.createElement("div"); sys.className = "sys"; sys.textContent = "Попробуйте: «Жим лежа 80 10», «сделал присед 3 по 5 на 100» или кнопки ниже";
+    $("msgs").append(sys);
+  }
+  $("reset").addEventListener("click", start);
+  start();
+
+  (async () => { try { sample = await window.claude?.use?.("sample"); } catch { sample = null; } })();
+})();
+</script>
