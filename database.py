@@ -184,3 +184,42 @@ async def get_last_sessions(
             )
             result.append((d, [LogEntry(**dict(r)) for r in await cur.fetchall()]))
         return result
+
+
+async def delete_logs_range(user_id: int, first_id: int, last_id: int) -> int:
+    """Удаляет записи пользователя с id в диапазоне. Возвращает число удалённых."""
+    async with _connect() as db:
+        cur = await db.execute(
+            "DELETE FROM logs WHERE user_id = ? AND id BETWEEN ? AND ?",
+            (user_id, first_id, last_id),
+        )
+        await db.commit()
+        return cur.rowcount
+
+
+async def get_last_workout_day(user_id: int) -> str | None:
+    """Дата последней тренировки 'YYYY-MM-DD' или None."""
+    async with _connect() as db:
+        cur = await db.execute(
+            "SELECT date(MAX(created_at)) FROM logs WHERE user_id = ?", (user_id,)
+        )
+        (day,) = await cur.fetchone()
+        return day
+
+
+async def get_history_text(user_id: int, days: int = 30, max_lines: int = 60) -> str:
+    """Компактная история за N дней для ИИ: по строке на (день, упражнение)."""
+    async with _connect() as db:
+        cur = await db.execute(
+            """
+            SELECT date(created_at) AS d, exercise,
+                   group_concat(printf('%g×%d', weight, reps), ', ') AS sets
+            FROM (SELECT * FROM logs WHERE user_id = ? AND created_at >= date(?, ?) ORDER BY id)
+            GROUP BY d, exercise
+            ORDER BY d DESC, MIN(id)
+            LIMIT ?
+            """,
+            (user_id, now_local().strftime(DT_FORMAT), f"-{days} days", max_lines),
+        )
+        rows = await cur.fetchall()
+    return "\n".join(f"{d}: {ex} — {sets}" for d, ex, sets in reversed(rows))

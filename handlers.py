@@ -17,18 +17,22 @@ from aiogram.types import (
     ReplyKeyboardMarkup,
 )
 
+import ai
 import database as db
+from aiogram.enums import ChatAction
 
 router = Router()
 
 BTN_ADD = "➕ Записать подход"
 BTN_TODAY = "📊 Статистика за сегодня"
 BTN_PROGRESS = "📈 Прогресс по упражнению"
+BTN_COACH = "🤖 Разбор тренировки"
 
 MAIN_MENU = ReplyKeyboardMarkup(
     keyboard=[
         [KeyboardButton(text=BTN_ADD)],
         [KeyboardButton(text=BTN_TODAY), KeyboardButton(text=BTN_PROGRESS)],
+        [KeyboardButton(text=BTN_COACH)],
     ],
     resize_keyboard=True,
     input_field_placeholder="Например: Жим лежа 80 10",
@@ -39,6 +43,11 @@ FORMAT_HINT = (
     "• <code>Жим лежа 80 10</code>\n"
     "• <code>Присед 102,5 8</code>\n"
     "• <code>Подтягивания 0 12</code> — для упражнений со своим весом укажите 0"
+)
+
+AI_HINT = (
+    "🤖 С ИИ можно писать как удобно: <code>сделал жим 3 по 10 на 80</code>.\n"
+    "А вопрос, который заканчивается на «?», уйдёт тренеру: <code>чем заменить присед?</code>"
 )
 
 MAX_NAME_LEN = 60
@@ -123,7 +132,8 @@ async def cmd_start(message: Message) -> None:
     await message.answer(
         "Привет! 💪 Я помогу записывать тренировки прямо в зале.\n\n"
         "Просто отправь подход сообщением — кнопку нажимать не обязательно.\n\n"
-        + FORMAT_HINT,
+        + FORMAT_HINT
+        + ("\n\n" + AI_HINT if ai.enabled() else ""),
         reply_markup=MAIN_MENU,
     )
 
@@ -134,7 +144,9 @@ async def cmd_help(message: Message) -> None:
         FORMAT_HINT
         + "\n\nКнопки меню:\n"
         f"{BTN_TODAY} — все подходы за сегодня и тоннаж\n"
-        f"{BTN_PROGRESS} — рекорд и последние тренировки по упражнению",
+        f"{BTN_PROGRESS} — рекорд и последние тренировки по упражнению\n"
+        f"{BTN_COACH} — ИИ-тренер разберёт последнюю тренировку и подскажет веса\n\n"
+        + AI_HINT,
         reply_markup=MAIN_MENU,
     )
 
@@ -189,7 +201,39 @@ async def btn_progress(message: Message) -> None:
     await message.answer("Выберите упражнение:", reply_markup=kb)
 
 
+@router.message(F.text == BTN_COACH)
+async def btn_coach(message: Message) -> None:
+    user_id = message.from_user.id
+    if not ai.enabled():
+        await message.answer("ИИ-тренер не подключён: добавьте OPENROUTER_API_KEY в файл .env.")
+        return
+    day = await db.get_last_workout_day(user_id)
+    if day is None:
+        await message.answer("Сначала запишите хотя бы одну тренировку — потом будет что разобрать. 💪")
+        return
+    await message.bot.send_chat_action(message.chat.id, ChatAction.TYPING)
+    history = await db.get_history_text(user_id, days=30)
+    try:
+        text = await ai.review_workout(history, day)
+    except ai.AIError as e:
+        await message.answer(f"⚠️ {h(str(e))}")
+        return
+    await message.answer(f"🤖 <b>Разбор тренировки {fmt_date(day)}</b>\n\n{h(text)[:3800]}", reply_markup=MAIN_MENU)
+
+
 # ---------- Inline-кнопки ----------
+
+@router.callback_query(F.data.startswith("undor:"))
+async def cb_undo_range(callback: CallbackQuery) -> None:
+    first, last = map(int, callback.data.split(":", 1)[1].split("-"))
+    count = await db.delete_logs_range(callback.from_user.id, first, last)
+    if count == 0:
+        await callback.answer("Эти записи уже удалены.")
+        await callback.message.edit_reply_markup(reply_markup=None)
+        return
+    await callback.message.edit_text(f"🗑 Отменено подходов: {count}")
+    await callback.answer("Записи удалены")
+
 
 @router.callback_query(F.data.startswith("undo:"))
 async def cb_undo(callback: CallbackQuery) -> None:
@@ -234,26 +278,86 @@ async def cb_progress(callback: CallbackQuery) -> None:
 
 # ---------- Быстрый ввод подхода (любой другой текст) ----------
 
-@router.message(F.text)
-async def quick_log(message: Message) -> None:
-    if message.text.startswith("/"):
-        await message.answer("Неизвестная команда. Попробуйте /help.")
-        return
-    try:
-        exercise, weight, reps = parse_set(message.text)
-    except ParseError as e:
-        await message.answer(f"🤔 {e}\n\n{FORMAT_HINT}", reply_markup=MAIN_MENU)
-        return
+QUESTION_WORDS = ("как ", "что ", "чем ", "почему", "зачем", "сколько", "какой", "какая", "какие",
+                  "можно ли", "стоит ли", "нужно ли", "когда ", "где ")
 
+
+def is_question(text: str) -> bool:
+    t = text.strip().lower()
+    return t.endswith("?") or t.startswith(QUESTION_WORDS)
+
+
+async def save_and_confirm(message: Message, sets: list[tuple[str, float, int]]) -> None:
     user_id = message.from_user.id
     await db.ensure_user(user_id, message.from_user.username)
-    log_id = await db.add_log(user_id, exercise, weight, reps)
-    set_no = await db.count_sets_today(user_id, exercise)
-    await message.answer(
-        f"✅ Записано: {h(exercise)} — {fmt_weight(weight)} кг × {reps} повт. "
-        f"(Подход №{set_no} за сегодня)",
-        reply_markup=undo_keyboard(log_id),
-    )
+    ids = []
+    for exercise, weight, reps in sets:
+        ids.append(await db.add_log(user_id, normalize_exercise(exercise), weight, reps))
+    if len(sets) == 1:
+        exercise, weight, reps = sets[0]
+        exercise = normalize_exercise(exercise)
+        set_no = await db.count_sets_today(user_id, exercise)
+        await message.answer(
+            f"✅ Записано: {h(exercise)} — {fmt_weight(weight)} кг × {reps} повт. "
+            f"(Подход №{set_no} за сегодня)",
+            reply_markup=undo_keyboard(ids[0]),
+        )
+        return
+    lines = [f"✅ Записано подходов: {len(sets)}"]
+    lines += [f"• {h(normalize_exercise(e))} — {fmt_weight(w)} кг × {r}" for e, w, r in sets]
+    kb = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="❌ Отменить эти записи", callback_data=f"undor:{min(ids)}-{max(ids)}")
+    ]])
+    await message.answer("\n".join(lines), reply_markup=kb)
+
+
+@router.message(F.text)
+async def quick_log(message: Message) -> None:
+    text = message.text
+    if text.startswith("/"):
+        await message.answer("Неизвестная команда. Попробуйте /help.")
+        return
+
+    # 1. Вопрос тренеру
+    if is_question(text) and not SET_RE.match(text.strip()):
+        if not ai.enabled():
+            await message.answer("Отвечать на вопросы я смогу, когда в .env будет ключ OPENROUTER_API_KEY.\n\n" + FORMAT_HINT)
+            return
+        await message.bot.send_chat_action(message.chat.id, ChatAction.TYPING)
+        history = await db.get_history_text(message.from_user.id, days=30)
+        try:
+            answer = await ai.answer_question(text, history)
+        except ai.AIError as e:
+            await message.answer(f"⚠️ {h(str(e))}")
+            return
+        await message.answer(f"🤖 {h(answer)[:3800]}", reply_markup=MAIN_MENU)
+        return
+
+    # 2. Строгий формат «Название Вес Повторения» — без ИИ, мгновенно
+    try:
+        await save_and_confirm(message, [parse_set(text)])
+        return
+    except ParseError as e:
+        parse_error = e
+
+    # 3. Свободный текст — разбирает ИИ
+    if not ai.enabled():
+        await message.answer(f"🤔 {parse_error}\n\n{FORMAT_HINT}", reply_markup=MAIN_MENU)
+        return
+    await message.bot.send_chat_action(message.chat.id, ChatAction.TYPING)
+    known = [name for name, _ in await db.get_recent_exercises(message.from_user.id, limit=40)]
+    try:
+        sets = await ai.parse_sets(text, known)
+    except ai.AIError as e:
+        await message.answer(f"⚠️ {h(str(e))}\n\n{FORMAT_HINT}", reply_markup=MAIN_MENU)
+        return
+    if not sets:
+        await message.answer(
+            "🤔 Не нашёл в сообщении подходов.\n\n" + FORMAT_HINT + "\n\n" + AI_HINT,
+            reply_markup=MAIN_MENU,
+        )
+        return
+    await save_and_confirm(message, sets)
 
 
 @router.message()
